@@ -9,9 +9,7 @@
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f1117; color: #e1e4e8; padding: 20px; }
     h1 { font-size: 1.6rem; margin-bottom: 8px; color: #f0f6fc; }
-    h2 { font-size: 1.1rem; margin-bottom: 12px; color: #8b949e; }
     .header { display: flex; align-items: center; gap: 16px; margin-bottom: 24px; }
-    .header img { height: 32px; }
     .run-selector { margin-bottom: 24px; }
     .run-selector select { background: #161b22; color: #e1e4e8; border: 1px solid #30363d; padding: 8px 12px; border-radius: 6px; font-size: 14px; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 24px; }
@@ -19,19 +17,22 @@
     .card h3 { font-size: 0.9rem; color: #8b949e; margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
     .card.full { grid-column: 1 / -1; }
     canvas { max-height: 350px; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid #21262d; }
-    th { color: #8b949e; font-weight: 600; text-transform: uppercase; font-size: 11px; letter-spacing: 0.5px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 6px 10px; text-align: left; border-bottom: 1px solid #21262d; }
+    th { color: #8b949e; font-weight: 600; text-transform: uppercase; font-size: 10px; letter-spacing: 0.5px; position: sticky; top: 0; background: #161b22; }
     td { color: #c9d1d9; }
     .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 600; }
     .badge-success { background: #0d4429; color: #3fb950; }
     .badge-warning { background: #4a3000; color: #d29922; }
     .badge-error { background: #4a1c1c; color: #f85149; }
+    .badge-proto { background: #1c2d4a; color: #58a6ff; font-size: 10px; padding: 1px 6px; }
     .stat-box { display: flex; gap: 24px; flex-wrap: wrap; margin-bottom: 16px; }
     .stat { text-align: center; }
     .stat .value { font-size: 2rem; font-weight: 700; color: #f0f6fc; }
     .stat .label { font-size: 0.75rem; color: #8b949e; margin-top: 4px; }
-    .loading { text-align: center; padding: 60px; color: #8b949e; }
+    .nsid-list { font-family: monospace; font-size: 11px; color: #79c0ff; }
+    .port-list { font-family: monospace; font-size: 10px; color: #8b949e; }
+    .table-scroll { max-height: 500px; overflow-y: auto; }
     @media (max-width: 768px) { .grid { grid-template-columns: 1fr; } }
   </style>
 </head>
@@ -62,7 +63,7 @@
     </div>
     <div class="card full">
       <h3>Detailed Stats per Step</h3>
-      <div id="statsTable"></div>
+      <div id="statsTable" class="table-scroll"></div>
     </div>
   </div>
 
@@ -71,6 +72,8 @@
       '#58a6ff', '#f78166', '#3fb950', '#d2a8ff', '#d29922',
       '#79c0ff', '#ffa657', '#56d364', '#bc8cff', '#e3b341'
     ];
+    const PROTO_DASH = { 'UDP': [], 'DoH': [8, 4], 'DoT': [3, 3] };
+    const PROTO_ICON = { 'UDP': 'circle', 'DoH': 'rect', 'DoT': 'triangle' };
 
     let successChart, latencyChart, errorChart;
 
@@ -84,18 +87,17 @@
       const sel = document.getElementById('runSelect');
       sel.innerHTML = '';
       if (runs.length === 0) {
-        sel.innerHTML = '<option value="">No runs yet — start a benchmark first</option>';
+        sel.innerHTML = '<option value="">No runs yet</option>';
         return;
       }
       for (const run of runs) {
         const opt = document.createElement('option');
         opt.value = run.id;
         const date = new Date(run.started_at).toLocaleString();
-        opt.textContent = `Run #${run.id} — ${date} (${run.total_queries} queries)`;
+        opt.textContent = `Run #${run.id} - ${date} (${run.total_queries} queries)`;
         sel.appendChild(opt);
       }
       sel.addEventListener('change', () => loadRunData(parseInt(sel.value)));
-      // Auto-load latest
       loadRunData(runs[0].id);
     }
 
@@ -115,40 +117,54 @@
       const totalQ = stats.reduce((s, r) => s + r.total_queries, 0);
       const totalSuccess = stats.reduce((s, r) => s + r.success_count, 0);
       const totalTimeout = stats.reduce((s, r) => s + r.timeout_count, 0);
-      const avgLatency = stats.length > 0
+      const avgLatency = totalQ > 0
         ? (stats.reduce((s, r) => s + r.latency_avg * r.total_queries, 0) / totalQ).toFixed(1)
         : 0;
       const overallRate = totalQ > 0 ? ((totalSuccess / totalQ) * 100).toFixed(1) : 0;
+      const protocols = [...new Set(stats.map(s => s.protocol))].join(', ');
+      const allNsids = [...new Set(stats.flatMap(s => s.nsid_values))];
 
       document.getElementById('overview').innerHTML = `
         <div class="stat"><div class="value">${totalQ.toLocaleString()}</div><div class="label">Total Queries</div></div>
         <div class="stat"><div class="value" style="color:${parseFloat(overallRate) > 99 ? '#3fb950' : parseFloat(overallRate) > 90 ? '#d29922' : '#f85149'}">${overallRate}%</div><div class="label">Success Rate</div></div>
         <div class="stat"><div class="value">${avgLatency}ms</div><div class="label">Avg Latency</div></div>
         <div class="stat"><div class="value" style="color:${totalTimeout > 0 ? '#f85149' : '#3fb950'}">${totalTimeout}</div><div class="label">Timeouts</div></div>
+        <div class="stat"><div class="value" style="font-size:1.2rem">${protocols}</div><div class="label">Protocols</div></div>
+        <div class="stat"><div class="value" style="font-size:1rem;font-family:monospace">${allNsids.length > 0 ? allNsids.slice(0, 6).join(', ') : 'N/A'}</div><div class="label">NSIDs observed</div></div>
       `;
     }
 
-    function getResolvers(stats) {
-      return [...new Set(stats.map(s => s.resolver_name))];
+    /** Build a unique series key: "ResolverName (Protocol)" */
+    function seriesKey(s) { return `${s.resolver_name} (${s.protocol})`; }
+
+    function getSeries(stats) {
+      const seen = new Map();
+      for (const s of stats) {
+        const key = seriesKey(s);
+        if (!seen.has(key)) seen.set(key, { name: s.resolver_name, protocol: s.protocol });
+      }
+      return [...seen.entries()];
     }
     function getSteps(stats) {
       return [...new Set(stats.map(s => s.ramp_step_qps))].sort((a, b) => a - b);
     }
 
     function renderSuccessChart(stats) {
-      const resolvers = getResolvers(stats);
+      const series = getSeries(stats);
       const steps = getSteps(stats);
-      const datasets = resolvers.map((name, i) => ({
-        label: name,
+      const datasets = series.map(([key, meta], i) => ({
+        label: key,
         data: steps.map(step => {
-          const row = stats.find(s => s.resolver_name === name && s.ramp_step_qps === step);
+          const row = stats.find(s => seriesKey(s) === key && s.ramp_step_qps === step);
           return row ? row.success_rate : null;
         }),
         borderColor: COLORS[i % COLORS.length],
         backgroundColor: COLORS[i % COLORS.length] + '33',
+        borderDash: PROTO_DASH[meta.protocol] || [],
         tension: 0.3,
         fill: false,
         pointRadius: 5,
+        pointStyle: PROTO_ICON[meta.protocol] || 'circle',
       }));
 
       if (successChart) successChart.destroy();
@@ -161,31 +177,33 @@
             y: { min: 0, max: 105, title: { display: true, text: 'Success %', color: '#8b949e' }, grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
             x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } }
           },
-          plugins: { legend: { labels: { color: '#c9d1d9' } } }
+          plugins: { legend: { labels: { color: '#c9d1d9', usePointStyle: true } } }
         }
       });
     }
 
     function renderLatencyChart(stats) {
-      const resolvers = getResolvers(stats);
+      const series = getSeries(stats);
       const steps = getSteps(stats);
-
       const datasets = [];
-      resolvers.forEach((name, i) => {
+
+      series.forEach(([key, meta], i) => {
         const base = COLORS[i % COLORS.length];
         ['latency_p50', 'latency_p95', 'latency_p99'].forEach((metric, mi) => {
           const labels = { latency_p50: 'P50', latency_p95: 'P95', latency_p99: 'P99' };
+          const dashes = [[], [5, 5], [2, 2]];
           datasets.push({
-            label: `${name} ${labels[metric]}`,
+            label: `${key} ${labels[metric]}`,
             data: steps.map(step => {
-              const row = stats.find(s => s.resolver_name === name && s.ramp_step_qps === step);
+              const row = stats.find(s => seriesKey(s) === key && s.ramp_step_qps === step);
               return row ? row[metric] : null;
             }),
             borderColor: base,
-            borderDash: mi === 0 ? [] : mi === 1 ? [5, 5] : [2, 2],
+            borderDash: dashes[mi],
             backgroundColor: 'transparent',
             tension: 0.3,
             pointRadius: 3,
+            pointStyle: PROTO_ICON[meta.protocol] || 'circle',
           });
         });
       });
@@ -200,7 +218,7 @@
             y: { title: { display: true, text: 'Latency (ms)', color: '#8b949e' }, grid: { color: '#21262d' }, ticks: { color: '#8b949e' } },
             x: { grid: { color: '#21262d' }, ticks: { color: '#8b949e' } }
           },
-          plugins: { legend: { labels: { color: '#c9d1d9', font: { size: 11 } } } }
+          plugins: { legend: { labels: { color: '#c9d1d9', font: { size: 10 }, usePointStyle: true } } }
         }
       });
     }
@@ -208,43 +226,33 @@
     function renderErrorChart(errors) {
       if (errorChart) errorChart.destroy();
       if (errors.length === 0) {
-        const ctx = document.getElementById('errorChart').getContext('2d');
-        errorChart = new Chart(ctx, {
-          type: 'scatter',
-          data: { datasets: [] },
-          options: {
-            responsive: true,
-            plugins: {
-              title: { display: true, text: 'No errors recorded', color: '#3fb950', font: { size: 16 } },
-              legend: { display: false }
-            }
-          }
+        errorChart = new Chart(document.getElementById('errorChart'), {
+          type: 'scatter', data: { datasets: [] },
+          options: { responsive: true, plugins: { title: { display: true, text: 'No errors recorded', color: '#3fb950', font: { size: 16 } }, legend: { display: false } } }
         });
         return;
       }
 
-      const resolvers = [...new Set(errors.map(e => e.resolver_name))];
+      const keys = [...new Set(errors.map(e => `${e.resolver_name} (${e.protocol})`))];
       const statusColors = { TIMEOUT: '#f85149', NXDOMAIN: '#d29922', SERVFAIL: '#f78166', ERROR: '#bc8cff' };
       const startTime = new Date(errors[0].timestamp).getTime();
 
-      const datasets = resolvers.flatMap((name, i) => {
-        const statuses = [...new Set(errors.filter(e => e.resolver_name === name).map(e => e.status))];
+      const datasets = keys.flatMap((key, i) => {
+        const keyErrors = errors.filter(e => `${e.resolver_name} (${e.protocol})` === key);
+        const statuses = [...new Set(keyErrors.map(e => e.status))];
         return statuses.map(status => ({
-          label: `${name} — ${status}`,
-          data: errors
-            .filter(e => e.resolver_name === name && e.status === status)
-            .map(e => ({
-              x: (new Date(e.timestamp).getTime() - startTime) / 1000,
-              y: e.latency_ms,
-            })),
+          label: `${key} - ${status}`,
+          data: keyErrors.filter(e => e.status === status).map(e => ({
+            x: (new Date(e.timestamp).getTime() - startTime) / 1000,
+            y: e.latency_ms,
+          })),
           backgroundColor: statusColors[status] || COLORS[i],
           pointRadius: 4,
         }));
       });
 
       errorChart = new Chart(document.getElementById('errorChart'), {
-        type: 'scatter',
-        data: { datasets },
+        type: 'scatter', data: { datasets },
         options: {
           responsive: true,
           scales: {
@@ -257,13 +265,24 @@
     }
 
     function renderStatsTable(stats) {
-      const steps = getSteps(stats);
-      let html = '<table><thead><tr><th>Resolver</th><th>QPS Step</th><th>Queries</th><th>Success</th><th>Timeouts</th><th>Success %</th><th>Avg (ms)</th><th>P50 (ms)</th><th>P95 (ms)</th><th>P99 (ms)</th></tr></thead><tbody>';
+      let html = `<table><thead><tr>
+        <th>Resolver</th><th>Proto</th><th>QPS</th><th>Queries</th><th>Success</th><th>Timeouts</th>
+        <th>Success %</th><th>Avg</th><th>P50</th><th>P95</th><th>P99</th><th>NSIDs</th><th>Src Ports (sample)</th>
+      </tr></thead><tbody>`;
+
       for (const row of stats) {
         const rate = row.success_rate.toFixed(1);
         const badgeClass = rate >= 99 ? 'badge-success' : rate >= 90 ? 'badge-warning' : 'badge-error';
+        const nsids = row.nsid_values.length > 0
+          ? `<span class="nsid-list">${row.nsid_values.join(', ')}</span>`
+          : '<span style="color:#484f58">-</span>';
+        const ports = row.source_ports_sample.length > 0
+          ? `<span class="port-list">${row.source_ports_sample.slice(0, 8).join(', ')}${row.source_ports_sample.length > 8 ? '...' : ''}</span>`
+          : '<span style="color:#484f58">N/A</span>';
+
         html += `<tr>
           <td>${row.resolver_name}</td>
+          <td><span class="badge badge-proto">${row.protocol}</span></td>
           <td>${row.ramp_step_qps}</td>
           <td>${row.total_queries}</td>
           <td>${row.success_count}</td>
@@ -273,22 +292,21 @@
           <td>${row.latency_p50.toFixed(1)}</td>
           <td>${row.latency_p95.toFixed(1)}</td>
           <td>${row.latency_p99.toFixed(1)}</td>
+          <td>${nsids}</td>
+          <td>${ports}</td>
         </tr>`;
       }
       html += '</tbody></table>';
       document.getElementById('statsTable').innerHTML = html;
     }
 
-    // Auto-refresh while benchmark is running
     let refreshInterval;
     function startAutoRefresh() {
       refreshInterval = setInterval(async () => {
         const runs = await fetchJSON('/api/runs');
         if (runs.length > 0 && !runs[0].finished_at) {
           const sel = document.getElementById('runSelect');
-          if (sel.value == runs[0].id) {
-            loadRunData(runs[0].id);
-          }
+          if (sel.value == runs[0].id) loadRunData(runs[0].id);
         }
       }, 5000);
     }

@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import type { Config } from "./config";
+import type { Config, Protocol } from "./config";
 
 export interface QueryRecord {
   run_id: number;
@@ -12,6 +12,9 @@ export interface QueryRecord {
   error_message: string | null;
   ramp_step_qps: number;
   answers: string | null;
+  nsid: string | null;
+  source_port: number | null;
+  protocol: Protocol;
 }
 
 let db: Database.Database;
@@ -41,12 +44,16 @@ export function initDb(config: Config): Database.Database {
       error_message TEXT,
       ramp_step_qps INTEGER NOT NULL,
       answers TEXT,
+      nsid TEXT,
+      source_port INTEGER,
+      protocol TEXT NOT NULL DEFAULT 'UDP',
       FOREIGN KEY (run_id) REFERENCES runs(id)
     );
 
     CREATE INDEX IF NOT EXISTS idx_queries_run_id ON queries(run_id);
     CREATE INDEX IF NOT EXISTS idx_queries_run_step ON queries(run_id, ramp_step_qps);
     CREATE INDEX IF NOT EXISTS idx_queries_status ON queries(run_id, status);
+    CREATE INDEX IF NOT EXISTS idx_queries_protocol ON queries(run_id, protocol);
   `);
 
   return db;
@@ -73,8 +80,8 @@ export function finishRun(runId: number): void {
 
 export function insertQueries(records: QueryRecord[]): void {
   const stmt = getDb().prepare(`
-    INSERT INTO queries (run_id, timestamp, resolver_name, resolver_address, domain, latency_ms, status, error_message, ramp_step_qps, answers)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO queries (run_id, timestamp, resolver_name, resolver_address, domain, latency_ms, status, error_message, ramp_step_qps, answers, nsid, source_port, protocol)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const tx = getDb().transaction((rows: QueryRecord[]) => {
@@ -89,7 +96,10 @@ export function insertQueries(records: QueryRecord[]): void {
         r.status,
         r.error_message,
         r.ramp_step_qps,
-        r.answers
+        r.answers,
+        r.nsid,
+        r.source_port,
+        r.protocol
       );
     }
   });

@@ -3,6 +3,7 @@ import { getDb } from "./db";
 export interface StepStats {
   resolver_name: string;
   resolver_address: string;
+  protocol: string;
   ramp_step_qps: number;
   total_queries: number;
   success_count: number;
@@ -17,6 +18,8 @@ export interface StepStats {
   latency_p99: number;
   latency_min: number;
   latency_max: number;
+  nsid_values: string[];
+  source_ports_sample: number[];
 }
 
 export interface RunSummary {
@@ -42,14 +45,19 @@ export function getRuns(): RunSummary[] {
 export function getStepStats(runId: number): StepStats[] {
   const db = getDb();
 
-  // Get distinct (resolver, step) combos
+  // Get distinct (resolver, protocol, step) combos
   const combos = db
     .prepare(
-      `SELECT DISTINCT resolver_name, resolver_address, ramp_step_qps
+      `SELECT DISTINCT resolver_name, resolver_address, protocol, ramp_step_qps
        FROM queries WHERE run_id = ?
-       ORDER BY ramp_step_qps, resolver_name`
+       ORDER BY ramp_step_qps, protocol, resolver_name`
     )
-    .all(runId) as { resolver_name: string; resolver_address: string; ramp_step_qps: number }[];
+    .all(runId) as {
+    resolver_name: string;
+    resolver_address: string;
+    protocol: string;
+    ramp_step_qps: number;
+  }[];
 
   const results: StepStats[] = [];
 
@@ -67,18 +75,28 @@ export function getStepStats(runId: number): StepStats[] {
            MIN(latency_ms) as min_lat,
            MAX(latency_ms) as max_lat
          FROM queries
-         WHERE run_id = ? AND resolver_name = ? AND ramp_step_qps = ?`
+         WHERE run_id = ? AND resolver_name = ? AND protocol = ? AND ramp_step_qps = ?`
       )
-      .get(runId, combo.resolver_name, combo.ramp_step_qps) as any;
+      .get(
+        runId,
+        combo.resolver_name,
+        combo.protocol,
+        combo.ramp_step_qps
+      ) as any;
 
     // Percentiles via sorted latencies
     const latencies = db
       .prepare(
         `SELECT latency_ms FROM queries
-         WHERE run_id = ? AND resolver_name = ? AND ramp_step_qps = ?
+         WHERE run_id = ? AND resolver_name = ? AND protocol = ? AND ramp_step_qps = ?
          ORDER BY latency_ms`
       )
-      .all(runId, combo.resolver_name, combo.ramp_step_qps) as { latency_ms: number }[];
+      .all(
+        runId,
+        combo.resolver_name,
+        combo.protocol,
+        combo.ramp_step_qps
+      ) as { latency_ms: number }[];
 
     const p = (pct: number) => {
       if (latencies.length === 0) return 0;
@@ -89,9 +107,37 @@ export function getStepStats(runId: number): StepStats[] {
       return latencies[idx].latency_ms;
     };
 
+    // Distinct NSIDs observed
+    const nsids = db
+      .prepare(
+        `SELECT DISTINCT nsid FROM queries
+         WHERE run_id = ? AND resolver_name = ? AND protocol = ? AND ramp_step_qps = ? AND nsid IS NOT NULL`
+      )
+      .all(
+        runId,
+        combo.resolver_name,
+        combo.protocol,
+        combo.ramp_step_qps
+      ) as { nsid: string }[];
+
+    // Sample of source ports (up to 20)
+    const ports = db
+      .prepare(
+        `SELECT DISTINCT source_port FROM queries
+         WHERE run_id = ? AND resolver_name = ? AND protocol = ? AND ramp_step_qps = ? AND source_port IS NOT NULL
+         LIMIT 20`
+      )
+      .all(
+        runId,
+        combo.resolver_name,
+        combo.protocol,
+        combo.ramp_step_qps
+      ) as { source_port: number }[];
+
     results.push({
       resolver_name: combo.resolver_name,
       resolver_address: combo.resolver_address,
+      protocol: combo.protocol,
       ramp_step_qps: combo.ramp_step_qps,
       total_queries: counts.total,
       success_count: counts.success,
@@ -107,6 +153,8 @@ export function getStepStats(runId: number): StepStats[] {
       latency_p99: p(99),
       latency_min: counts.min_lat || 0,
       latency_max: counts.max_lat || 0,
+      nsid_values: nsids.map((n) => n.nsid),
+      source_ports_sample: ports.map((p) => p.source_port),
     });
   }
 
@@ -117,11 +165,14 @@ export interface QueryRow {
   id: number;
   timestamp: string;
   resolver_name: string;
+  protocol: string;
   domain: string;
   latency_ms: number;
   status: string;
   error_message: string | null;
   ramp_step_qps: number;
+  nsid: string | null;
+  source_port: number | null;
 }
 
 export function getQueries(
@@ -138,7 +189,7 @@ export function getQueries(
 
   const rows = db
     .prepare(
-      `SELECT id, timestamp, resolver_name, domain, latency_ms, status, error_message, ramp_step_qps
+      `SELECT id, timestamp, resolver_name, protocol, domain, latency_ms, status, error_message, ramp_step_qps, nsid, source_port
        FROM queries WHERE run_id = ?
        ORDER BY id
        LIMIT ? OFFSET ?`
@@ -148,10 +199,19 @@ export function getQueries(
   return { rows, total };
 }
 
-export function getErrorTimeline(runId: number): { timestamp: string; resolver_name: string; status: string; latency_ms: number; domain: string }[] {
+export function getErrorTimeline(
+  runId: number
+): {
+  timestamp: string;
+  resolver_name: string;
+  protocol: string;
+  status: string;
+  latency_ms: number;
+  domain: string;
+}[] {
   return getDb()
     .prepare(
-      `SELECT timestamp, resolver_name, status, latency_ms, domain
+      `SELECT timestamp, resolver_name, protocol, status, latency_ms, domain
        FROM queries
        WHERE run_id = ? AND status != 'SUCCESS'
        ORDER BY timestamp`
