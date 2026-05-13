@@ -1,0 +1,24 @@
+services:
+  benchmark:
+    build: .
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      # Comma-separated resolver IPs (default: 172.64.36.1,1.1.1.1,8.8.8.8)
+      - RESOLVERS=${RESOLVERS:-}
+      # Comma-separated QPS ramp steps (default: 10,30,50,100,150,200)
+      - RAMP_STEPS=${RAMP_STEPS:-}
+      # Duration per step in seconds (default: 30)
+      - STEP_DURATION=${STEP_DURATION:-30}
+      # DNS query timeout in ms (default: 5000)
+      - TIMEOUT_MS=${TIMEOUT_MS:-5000}
+      # Path to domains file inside container
+      - DOMAINS_FILE=${DOMAINS_FILE:-/app/data/domains.txt}
+      # SQLite database path
+      - DB_PATH=/app/data/benchmark.db
+      - PORT=3000
+    # Use host network for direct DNS access (no Docker DNS interception)
+    # Uncomment the line below if you want queries to go directly to resolvers
+    # network_mode: host
